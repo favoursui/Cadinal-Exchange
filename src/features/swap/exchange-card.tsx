@@ -124,7 +124,7 @@ export function ExchangeCard() {
   const routesKey = JSON.stringify([wallet.account, wallet.chainId, route.quotes.map(quote => quote.quoteId)]);
   const routesOpen = route.quotes.length > 0 && openRoutesKey === routesKey;
   const routeName = route.quote?.venueName ?? "Awaiting quote";
-  const estimatedOutput = route.quote ? displayUnits(route.quote.amountOut, tokenMetadata[outputToken].decimals) : "0.00";
+  const estimatedOutput = route.quote ? displayBalance(route.quote.amountOut, tokenMetadata[outputToken].decimals, 6) : "0.00";
 
   const inputBalance = balanceState.balances[inputToken], outputBalance = balanceState.balances[outputToken];
   const amountIn = baseUnits(amount, tokenMetadata[inputToken].decimals);
@@ -231,7 +231,7 @@ export function ExchangeCard() {
           {route.quote && route.best && <span className={styles.bestReturnTag}>Best Return</span>}
           <div className={styles.routeSummary}><strong><VenueLogo venue={route.quote.venue} />{routeName}</strong><span>{route.quote ? estimatedOutput : "—"} {outputToken}</span></div>
           <div className={styles.routeDetails}><span>{currentGas ? `${currentGas.approval ? "Approval gas budget" : "Gas budget"}: ${Number(currentGas.amount) < 0.01 ? "< 0.01" : currentGas.amount} QMS` : "Gas budget: —"}</span></div>
-          {route.quote && <p>Minimum receive: {displayUnits(route.quote.minimumAmountOut, tokenMetadata[outputToken].decimals)} {outputToken}</p>}
+          {route.quote && <p>Minimum receive: {displayBalance(route.quote.minimumAmountOut, tokenMetadata[outputToken].decimals, 6)} {outputToken}</p>}
           <div className={styles.routePath} aria-label={`${inputToken} through ${routeName} to ${outputToken}`}>
             <span className={styles.routeToken}><TokenMark token={inputToken} />{inputToken}</span>
             <span aria-hidden="true" className={styles.arrow}>⟶</span>
@@ -241,7 +241,7 @@ export function ExchangeCard() {
           </div>
         </div>
         <div className={styles.routeFooter}><span>Slippage: {slippage}%</span><button disabled={!route.quotes.length} type="button" aria-expanded={routesOpen} onClick={() => setOpenRoutesKey(routesOpen ? null : routesKey)}>{routesOpen ? "Hide routes" : "See all routes"} <span aria-hidden="true">›</span></button></div>
-        {routesOpen && <div className={styles.routeChoices}>{route.quotes.map((quote, index) => <button key={quote.quoteId} type="button" aria-pressed={route.quote?.quoteId === quote.quoteId} onClick={() => { route.select(quote.venue); setOpenRoutesKey(null); }}><span className={styles.routeChoiceIdentity}><VenueLogo venue={quote.venue} /><span>{quote.venueName}</span>{index === 0 && <span className={styles.routeChoiceBest}>Best Return</span>}</span><span className={styles.routeChoiceAmount}>{displayUnits(quote.amountOut, tokenMetadata[outputToken].decimals)} {outputToken}</span></button>)}</div>}
+        {routesOpen && <div className={styles.routeChoices}>{route.quotes.map((quote, index) => <button key={quote.quoteId} type="button" aria-pressed={route.quote?.quoteId === quote.quoteId} onClick={() => { route.select(quote.venue); setOpenRoutesKey(null); }}><span className={styles.routeChoiceIdentity}><VenueLogo venue={quote.venue} /><span>{quote.venueName}</span>{index === 0 && <span className={styles.routeChoiceBest}>Best Return</span>}</span><span className={styles.routeChoiceAmount}>{displayBalance(quote.amountOut, tokenMetadata[outputToken].decimals, 6)} {outputToken}</span></button>)}</div>}
       </div> : null}
 
       {maxError && <p role="alert">{maxError}</p>}
