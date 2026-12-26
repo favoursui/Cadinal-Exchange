@@ -1,12 +1,12 @@
 # Cadinal liquidity activation
 
-The `/liquidity` page manages Cadinal-owned V2 pools on QMS Testnet (19480). It does not list QWAP pools or accept arbitrary router/factory addresses. The source-verified CadinalFactory and CadinalRouter are registered, and the funded WQMS/USDC pool is active in the Cadinal app registry.
+The `/liquidity` page manages Cadinal-owned V2 pools on QMS Testnet (19480). It does not list QWAP pools or accept arbitrary router/factory addresses. CadinalFactory and CadinalRouter are registered. The new factory had no pools at block 223436.
 
 ## Registered QMS testnet contracts
 
-- Factory: `0xeb79d4CDC34E2f18ab5B9652D2e876F8E47595fF`
-- Router: `0xb6530355d0F8c18D41B29443bC0defF3bE7E65f2`
-- WQMS/USDC pair: `0xF436b4D445A6f108E151c4Af480EDF56112828f5`
+- Factory: `0x0EBd9c9523fBD5F4DaCC7c46EC56E7e4A215792a`
+- Router: `0x7f627910EcD3e89aAb79519C90Cb6CAa96e327c1`
+- WQMS/USDC pair is discovered after the first deposit.
 - LP token: Cadinal LP (`CDNL-LP`)
 
 Frontend pins live in `src/lib/config/cadinal-deployment.ts`; the matching backend registry is in `qmsbackend/backend/apps/api/src/adapters/cadinal-registry.ts`. Update and deploy both together. Historical pools under the previous factory remain separate and are not discovered by the new registry.
