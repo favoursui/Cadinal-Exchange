@@ -1,6 +1,6 @@
 import { parseAbi, type Address, type Hex } from 'viem';
-export const ROUTER: Address = '0x93AFF45f28e5DF1b55f5AEFEfB807De843b12619';
-export const FACTORY: Address = '0x93AFD9aC50822F82c7C4f2Ec8Ec2463b086Fb878';
+export const ROUTER: Address = '0x59Ca63b6C1e0B42377edB27d93AA9c1a211f1cb1';
+export const FACTORY: Address = '0x2654735749D263ae355565a448d75c7D4184646b';
 export const WQMS: Address = '0x9AA510295aC664A3d5A3182a3eFe959DE2B12c34';
 export const NATIVE: Address = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 export const abi = parseAbi([
@@ -15,7 +15,7 @@ export const abi = parseAbi([
 ]);
 // Copied from the backend's verified testnet registry. No arbitrary router approvals.
 export const codeHashes: Record<string, Hex> = {
- [ROUTER.toLowerCase()]: '0x73072957ed723c68ced357f23c146995405d722c80f8c0410e8cd333a263e083',
+ [ROUTER.toLowerCase()]: '0xf59ebf52e2f2f6dfa03b702a6a1c18f2da5f189aabdab535508bcd185ab7cccf',
  [FACTORY.toLowerCase()]: '0x224c23047e89f999c9f99c70c9646c999756adae084f95f8f9767bdf7f1e1f5d',
  [WQMS.toLowerCase()]: '0x202001f48dc337a326d9a0a92e6e610a4f965257b38bf6e6edcd84aa9706c4e6',
  '0xdd4d61df875cc613e1372c78827a5f4c2741bf11': '0xe99aaea4db88aa9d18971c706ee57aa91099d04dcb126f16f3ca9f8a96fc44b5',
