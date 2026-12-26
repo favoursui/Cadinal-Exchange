@@ -126,7 +126,7 @@ export function ReviewButton(props:ActionProps) {
  return props.inline ? <SwapAction {...props} /> : <DetailedReviewButton {...props} />;
 }
 
-function SwapAction({intent,enabled,onComplete,onPrepared,onSuccess}:ActionProps) {
+function SwapAction({intent,enabled,onComplete,onPrepared,onSuccess,label:emptyLabel}:ActionProps) {
  const wallet=useWallet();
  const key=JSON.stringify([wallet.account,wallet.chainId,intent]);
  const intentJson=JSON.stringify(intent);
@@ -197,7 +197,7 @@ function SwapAction({intent,enabled,onComplete,onPrepared,onSuccess}:ActionProps
  let explorer:string|undefined;try{explorer=qmsWalletChain().blockExplorerUrls[0].replace(/\/$/,'');}catch{}
  const token=intent?.kind==='swap'?intent.quote.tokenIn:'';
  const action=review?.approval?`${review.title==='Reset token allowance'?'Reset':'Approve'} ${token}`:intent?.kind==='wrap'?'WRAP':intent?.kind==='unwrap'?'UNWRAP':'SWAP';
- const label=sending?'CONFIRM IN WALLET…':!account?'Connect wallet':!correctNetwork?'Switch to QMS Testnet':pending?'CONFIRMING…':!intent?'Enter an amount':!enabled?'Swaps unavailable':review?action:error?'Retry':'PREPARING…';
+ const label=sending?'CONFIRM IN WALLET…':!account?'Connect wallet':!correctNetwork?'Switch to QMS Testnet':pending?'CONFIRMING…':!intent?emptyLabel:!enabled?'Swaps unavailable':review?action:error?'Retry':'PREPARING…';
  return <>
   <button type="button" className={styles.primary} disabled={sending||wallet.busy||pending||(!!account&&correctNetwork&&(!enabled||!intent||(!review&&!error)))} onClick={()=>void submit()}>{label}</button>
   {error&&<p role="alert" className={styles.error}>{error}</p>}
