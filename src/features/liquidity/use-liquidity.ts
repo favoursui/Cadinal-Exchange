@@ -1,4 +1,5 @@
 "use client";
+import { userError } from '@/lib/user-errors';
 import { useEffect, useState } from 'react';
 import { api } from '@/features/trading/api';
 import { parseCatalog, type LiquidityPool } from './data';
@@ -32,7 +33,7 @@ export function useLiquidity(wallet: string | null) {
         } while (cursor !== null);
         setState({key,configured,pools,partial});
       } catch (error) {
-        if (!controller.signal.aborted) setState({key,configured:false,pools:[],partial:true,error:error instanceof Error ? error.message : 'Pools could not be loaded.'});
+        if (!controller.signal.aborted) setState({key,configured:false,pools:[],partial:true,error:userError(error, 'Pools could not be loaded.')});
       } finally {
         inFlight = false;
         if (!controller.signal.aborted) timer = setTimeout(() => void load(),60000);

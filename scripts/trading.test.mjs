@@ -95,3 +95,28 @@ test('Cadinal swaps and approvals bind the selected public router and reject ven
  assert.equal(validatePreparation(approval,{kind:'swap',quote:tokenQuote},account).approval,true);
  assert.throws(()=>validatePreparation({...approval,spender:ROUTER},{kind:'swap',quote:tokenQuote},account));
 });
+
+test('trading errors show only approved copy, including for unknown server responses', async t => {
+ const {api}=loadTS('src/features/trading/api.ts');
+ const {userError}=loadTS('src/lib/user-errors.ts');
+ const base=process.env.NEXT_PUBLIC_API_BASE_URL;
+ process.env.NEXT_PUBLIC_API_BASE_URL='https://example.invalid';
+ t.after(()=>{if(base===undefined)delete process.env.NEXT_PUBLIC_API_BASE_URL;else process.env.NEXT_PUBLIC_API_BASE_URL=base;});
+ const fetchMock=t.mock.method(globalThis,'fetch');
+ for(const [code,expected] of [
+  ['INSUFFICIENT_NATIVE_BALANCE','Insufficient QMS balance.'],
+  ['INSUFFICIENT_TOKEN_BALANCE','Insufficient token balance.'],
+  ['INSUFFICIENT_LP_BALANCE','Insufficient LP balance.'],
+  ['QUOTE_EXPIRED','Please refresh to fetch a new quote.'],
+  ['INTERNAL_RPC_FAILURE','Request unavailable. Please try again later.'],
+  ['provider URL and debug details','Request unavailable. Please try again later.'],
+  ['__proto__','Request unavailable. Please try again later.'],
+ ]){
+  fetchMock.mock.mockImplementation(async()=>Response.json({error:code},{status:422}));
+  await assert.rejects(api('/test'),error=>userError(error,'fallback')===expected);
+ }
+ fetchMock.mock.mockImplementation(async()=>new Response('<html>internal details</html>',{status:429}));
+ await assert.rejects(api('/test'),/Too many requests/);
+ assert.equal(userError(new Error('internal provider details'),'Check your wallet.'),'Check your wallet.');
+ assert.equal(userError({code:4001,message:'debug details'},'fallback'),'Wallet request declined.');
+});

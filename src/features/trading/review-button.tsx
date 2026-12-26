@@ -1,4 +1,5 @@
 "use client";
+import { userError } from '@/lib/user-errors';
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {decodeFunctionResult,encodeFunctionData,keccak256,type Hex} from 'viem';
@@ -79,7 +80,7 @@ function DetailedReviewButton({intent,enabled,label,onComplete,inline=false,onPr
    const data=await api(requestData.path,requestData.body,request.current.signal);
    const next=validatePreparation(data,current.intent,current.account);
    if(alive.current){setReview(next);setNow(Date.now());onPrepared?.(next,current.intent);}
-  }catch(e){if(alive.current)setError(e instanceof Error?e.message:'Preparation failed.');}
+  }catch(e){if(alive.current)setError(userError(e, 'Could not prepare this transaction.'));}
   finally{locked.current=false;if(alive.current)setBusy(false);}
  };
  const confirm=async()=>{
@@ -88,7 +89,7 @@ function DetailedReviewButton({intent,enabled,label,onComplete,inline=false,onPr
   if(!same(wallet.account,captured.current.account)||!wallet.correctNetwork){setError('Wallet changed. Prepare again.');return;}
   locked.current=true;setBusy(true);setError('');
   try {const sent=await wallet.sendTransaction(review.transaction);if(alive.current){setResult(sent);onComplete();}}
-  catch(e){if(alive.current)setError(e instanceof Error?e.message:'Wallet request failed.');}
+  catch(e){if(alive.current)setError(userError(e, 'Check your wallet for a pending transaction before trying again.'));}
   finally{locked.current=false;if(alive.current)setBusy(false);}
  };
  let explorer:string|undefined;try{explorer=qmsWalletChain().blockExplorerUrls[0].replace(/\/$/,'');}catch{}
@@ -157,7 +158,7 @@ function SwapAction({intent,enabled,onComplete,onPrepared,onSuccess}:ActionProps
     callbacks.current.onPrepared?.(review,current);
     timer=setTimeout(()=>{setPrepared(undefined);setRevision(n=>n+1);},Math.max(0,review.transaction.expiresAt-Date.now()));
    } catch(error) {
-    if(!controller.signal.aborted){setPrepared(undefined);setFailure({key,message:error instanceof Error?error.message:'Preparation unavailable.'});}
+    if(!controller.signal.aborted){setPrepared(undefined);setFailure({key,message:userError(error, 'Could not prepare this transaction.')});}
    }
   };
   void prepare();return()=>{controller.abort();clearTimeout(timer);};
@@ -190,7 +191,7 @@ function SwapAction({intent,enabled,onComplete,onPrepared,onSuccess}:ActionProps
   // Capture the validated payload once. Quote refreshes never replace a wallet request.
   const transaction=review.transaction;
   try {const sent=await wallet.sendTransaction(transaction);setResult({...sent,approval:review.approval,intent});callbacks.current.onComplete();}
-  catch(error){setFailure({key,message:error instanceof Error?error.message:'Wallet request failed.'});}
+  catch(error){setFailure({key,message:userError(error, 'Check your wallet for a pending transaction before trying again.')});}
   finally{setPrepared(undefined);lock.current=false;setSending(false);}
  };
  let explorer:string|undefined;try{explorer=qmsWalletChain().blockExplorerUrls[0].replace(/\/$/,'');}catch{}

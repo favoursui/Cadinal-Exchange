@@ -1,4 +1,5 @@
 "use client";
+import { userError } from '@/lib/user-errors';
 import {useEffect,useState} from 'react';
 import {tokenMetadata,type Token} from '@/lib/config/tokens';
 import {api} from '@/features/trading/api';
@@ -54,7 +55,7 @@ export function useRouteQuote(input:Token,output:Token,amount:string,slippage:st
    } catch(e) {
     if(!controller.signal.aborted){
      expiresAt=0;
-     setResult({key,quotes:[],status:e instanceof Error?e.message:'Quote unavailable'});
+     setResult({key,quotes:[],status:userError(e, 'Quote unavailable. Please try again.')});
      schedule(15_000);
     }
    } finally {inFlight=false;}

@@ -1,4 +1,5 @@
 "use client";
+import { userError } from '@/lib/user-errors';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {parseSiweMessage} from 'viem/siwe';
 import type {WalletController} from './controller';
@@ -14,7 +15,7 @@ function auth(action:string,body?:unknown) {
 async function requestAuth(action:string,body?:unknown) {
  const response=await fetch(`/api/auth/${action}`,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
  if(action==='session'&&response.status===401)return null;
- if(!response.ok)throw new Error(response.status===404||response.status===503?'Wallet sign-in is unavailable. Check the API configuration.':'Sign-in failed. Please try again.');
+ if(!response.ok)throw new Error(response.status===404||response.status===503?'Wallet sign-in is temporarily unavailable.':'Sign-in failed. Please try again.');
  return response.json() as Promise<{address?:string;message?:string;expiresAt?:number}>;
 }
 export const signOutWallet=()=>auth('logout',{});
@@ -49,7 +50,7 @@ export function WalletSignIn({account,correctNetwork,controller,walletBusy}:{acc
    if(!alive.current){await signOutWallet();return;}
    if(session?.address?.toLowerCase()!==account.toLowerCase()||!session.expiresAt)throw new Error('Invalid sign-in session.');
    setExpires(session.expiresAt);
-  }catch(e){if(alive.current)setError(e instanceof Error?e.message:'Sign-in failed.');}
+  }catch(e){if(alive.current)setError(userError(e, 'Sign-in failed.'));}
   finally{locked.current=false;if(alive.current)setBusy(false);}
  },[account,correctNetwork,controller]);
  useEffect(()=>{

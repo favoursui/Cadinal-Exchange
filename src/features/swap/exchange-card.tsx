@@ -1,5 +1,6 @@
 "use client";
 
+import { userError } from '@/lib/user-errors';
 import Image from "next/image";
 import { useTradingSettings } from "@/features/trading/settings";
 import { useBalances, useCapabilities } from "@/features/trading/use-trading-data";
@@ -163,7 +164,7 @@ export function ExchangeCard() {
       const available = BigInt(inputBalance) - reserve;
       if (available <= BigInt(0)) throw new Error("Balance is too low after reserving QMS for gas.");
       if (maxContext.current === context) setAmount(displayUnits(available.toString(), 18));
-    } catch (e) { setMaxError(e instanceof Error ? e.message : "Could not reserve gas."); }
+    } catch (e) { setMaxError(userError(e, "Could not reserve gas.")); }
   };
 
   function chooseToken(side: "input" | "output", token: Token) {
@@ -246,7 +247,7 @@ export function ExchangeCard() {
 
       {maxError && <p role="alert">{maxError}</p>}
       {capabilities.error && <p role="alert">{capabilities.error}</p>}
-      {capabilities.ready && !capabilities.enabled(conversion ? "nativeWrapping" : "swapPreparation") && <p className={styles.notice}>Preparation is disabled on the API.</p>}
+      {capabilities.ready && !capabilities.enabled(conversion ? "nativeWrapping" : "swapPreparation") && <p className={styles.notice}>Trading is temporarily unavailable.</p>}
       <ReviewButton inline onSuccess={resetAfterSuccess} onPrepared={(review, preparedIntent) => { const tx = review.transaction; setGasBudget(tx.gas && tx.gasPrice ? {key: JSON.stringify([wallet.account, wallet.chainId, preparedIntent]), amount: displayUnits((BigInt(tx.gas) * BigInt(tx.gasPrice)).toString(), 18), approval: review.approval} : undefined); }} key={`${wallet.account}:${wallet.chainId}`} intent={intent} enabled={capabilities.enabled(conversion ? "nativeWrapping" : "swapPreparation")} label={conversion ? `Review ${conversion.toLowerCase()}` : "Review swap"} onComplete={complete} />
 
       <dialog ref={history} className={`${styles.settingsDialog} ${styles.historyDialog}`} aria-labelledby="history-title" onClose={() => { setHistoryOpen(false); historyButton.current?.focus(); }} onClick={event => {

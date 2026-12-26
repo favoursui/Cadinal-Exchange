@@ -1,5 +1,6 @@
 "use client";
 
+import { userError } from '@/lib/user-errors';
 import { useEffect, useRef, useState } from 'react';
 import { useWallet } from '@/features/wallet/wallet-provider';
 import { qmsWalletChain } from '@/features/wallet/network';
@@ -71,7 +72,7 @@ export function TransactionHistory({ onConnect }: { onConnect: () => void }) {
       setRecords(saveTransaction(localStorage, account, candidate));
       setHash('');
     } catch (cause) {
-      if (alive.current) setError(cause instanceof Error ? cause.message : 'Could not track this transaction.');
+      if (alive.current) setError(userError(cause, 'Could not track this transaction.'));
     } finally { busy.current = false; if (alive.current) setAdding(false); }
   };
   if (!account) return <div className={styles.empty}><p>Connect your wallet to view its tracked transactions.</p><button type="button" onClick={onConnect}>Connect wallet</button></div>;
@@ -94,7 +95,7 @@ export function TransactionHistory({ onConnect }: { onConnect: () => void }) {
           {explorer ? <a href={`${explorer}/tx/${record.hash}`} target="_blank" rel="noopener noreferrer" title={record.hash}>{record.hash.slice(0, 10)}…{record.hash.slice(-8)} ↗</a> : <span>{record.hash.slice(0, 10)}…{record.hash.slice(-8)}</span>}
           <p className={styles.detail}>Added {new Date(record.addedAt).toLocaleString()}</p>
           {check?.data && !check.unavailable && <p className={styles.detail}>{check.data.confirmations} confirmations · Checked {new Date(check.data.observedAt).toLocaleTimeString()}</p>}
-          {check?.data?.status === 'not_found' && !check.unavailable && <p className={styles.detail}>Not visible to the API yet. This does not mean it failed.</p>}
+          {check?.data?.status === 'not_found' && !check.unavailable && <p className={styles.detail}>Waiting for the transaction to appear on the network.</p>}
         </li>;
       })}
     </ul>}

@@ -1,3 +1,5 @@
+import { RequestError } from '@/lib/user-errors';
+
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid API response.');
   return value as Record<string, unknown>;
@@ -14,13 +16,10 @@ export async function api(path: string, body?: unknown, signal?: AbortSignal): P
   const response = await fetch(`${base.replace(/\/$/, '')}${path}`, { method: body === undefined ? 'GET' : 'POST',
     ...(body === undefined ? {} : {headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)}),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: 'omit', cache: 'no-store' });
-  const data = object(await response.json());
+  const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    if (data.error === 'BLOCK_REORG') {
-      throw new Error('please refresh to fetch new quote');
-    }
-    const code = typeof data.error === 'string' && /^[A-Z_]{1,80}$/.test(data.error) ? data.error.toLowerCase().replaceAll('_', ' ') : 'request unavailable';
-    throw new Error(`API: ${code}. Please refresh and try again.`);
+    const code = data && typeof data === 'object' && 'error' in data ? data.error : undefined;
+    throw new RequestError(code, response.status);
   }
-  return data;
+  return object(data);
 }
