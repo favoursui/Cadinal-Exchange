@@ -3,7 +3,7 @@ import { userError } from '@/lib/user-errors';
 import {useEffect,useState} from 'react';
 import {tokenMetadata,type Token} from '@/lib/config/tokens';
 import {api} from '@/features/trading/api';
-import {parseQuote,type TradingQuote} from '@/features/trading/validation';
+import {ExpiredQuoteError,parseRoutes,type TradingQuote} from '@/features/trading/validation';
 export function baseUnits(amount:string,decimals:number):string|null {
  if(!/^\d+(?:\.\d*)?$/.test(amount)||amount.length>79)return null;
  const [whole,fraction='']=amount.split('.');if(fraction.length>decimals)return null;
@@ -32,6 +32,7 @@ export function useRouteQuote(input:Token,output:Token,amount:string,slippage:st
   let timer:ReturnType<typeof setTimeout>;
   let inFlight=false;
   let expiresAt=0;
+  let retriedExpiry=false;
   const schedule=(delay:number)=>{clearTimeout(timer);timer=setTimeout(()=>void fetchQuotes(),delay);};
   const fetchQuotes=async()=>{
    if(controller.signal.aborted||inFlight||document.visibilityState==='hidden')return;
@@ -41,9 +42,8 @@ export function useRouteQuote(input:Token,output:Token,amount:string,slippage:st
     const data=await api('/v1/quotes',{chainId:19480,tokenIn:tokenMetadata[input].address,tokenOut:tokenMetadata[output].address,amountIn,slippageBps},controller.signal);
     if(controller.signal.aborted)return;
     if(!Array.isArray(data.quotes))throw new Error('Invalid quotes.');
-    const quotes=data.quotes.map(value=>parseQuote(value,input,output,amountIn!,slippageBps));
-    if(!quotes.length)throw new Error('No available routes.');
-    quotes.sort((a,b)=>BigInt(a.amountOut)>BigInt(b.amountOut)?-1:BigInt(a.amountOut)<BigInt(b.amountOut)?1:0);
+    const quotes=parseRoutes(data.quotes,input,output,amountIn!,slippageBps);
+    retriedExpiry=false;
     expiresAt=Math.min(...quotes.map(q=>Date.parse(q.expiresAt)));
     setResult({key,quotes,status:'Available routes · before gas'});
     clearTimeout(timer);
@@ -55,6 +55,12 @@ export function useRouteQuote(input:Token,output:Token,amount:string,slippage:st
    } catch(e) {
     if(!controller.signal.aborted){
      expiresAt=0;
+     if(e instanceof ExpiredQuoteError && !retriedExpiry){
+      retriedExpiry=true;
+      setResult({key,quotes:[],status:'Refreshing quote…'});
+      schedule(500);
+      return;
+     }
      setResult({key,quotes:[],status:userError(e, 'Quote unavailable. Please try again.')});
      schedule(15_000);
     }

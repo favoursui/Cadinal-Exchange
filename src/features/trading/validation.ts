@@ -11,6 +11,23 @@ const requireThat = (condition: unknown) => { if (!condition) throw new Error('T
 const addressOf = (token: Token) => tokenMetadata[token].address;
 const pathAddress = (token: Token) => token === 'QMS' ? WQMS : addressOf(token);
 export type TradingQuote = { quoteId: string; venue: string; venueName: string; amountOut: string; minimumAmountOut: string; expiresAt: string; path: Address[]; pools: Address[]; tokenIn: Token; tokenOut: Token; amountIn: string; slippageBps: number };
+const validityMs = 15_000;
+const clockSkewMs = 3_000;
+export class ExpiredQuoteError extends Error {}
+
+function localExpiry(expiresAt: unknown, quotedAt?: unknown): number {
+ const now = Date.now();
+ const expires = Date.parse(text(expiresAt));
+ requireThat(Number.isFinite(expires) && expires <= now + validityMs + clockSkewMs);
+ if (quotedAt !== undefined) {
+  const issued = Date.parse(text(quotedAt));
+  requireThat(issued < expires && expires - issued <= validityMs);
+ }
+ if (expires <= now) throw new ExpiredQuoteError();
+ // Clock tolerance never extends the server deadline or grants more than 15s locally.
+ return Math.min(expires, now + validityMs);
+}
+
 export function parseQuote(value: unknown, input: Token, output: Token, amount: string, slippage: number): TradingQuote {
  const q=object(value), path=(q.path as unknown[]), pools=(q.pools as unknown[]);
  requireThat(q.venue==='qwap'||q.venue==='cadinal');
@@ -20,9 +37,28 @@ export function parseQuote(value: unknown, input: Token, output: Token, amount: 
  requireThat(Array.isArray(pools) && pools.length===path.length-1);
  requireThat(uint(q.amountOut)>BigInt(0) && uint(q.minimumAmountOut)>BigInt(0) && uint(q.minimumAmountOut)===uint(q.amountOut)*BigInt(10000-slippage)/BigInt(10000));
  requireThat(/^[0-9a-f-]{36}$/i.test(text(q.quoteId)) && text(q.venueName).length>0 && text(q.venueName).length<=80);
- const expires=Date.parse(text(q.expiresAt)); requireThat(expires>Date.now() && expires<=Date.now()+15_000);
- return {quoteId:text(q.quoteId),venue,venueName:venue==='cadinal'?'Cadinal':'QWAP',amountOut:text(q.amountOut),minimumAmountOut:text(q.minimumAmountOut),expiresAt:text(q.expiresAt),path:path.map(addr),pools:pools.map(addr),tokenIn:input,tokenOut:output,amountIn:amount,slippageBps:slippage};
+ const expires=localExpiry(q.expiresAt,q.quotedAt);
+ return {quoteId:text(q.quoteId),venue,venueName:venue==='cadinal'?'Cadinal':'QWAP',amountOut:text(q.amountOut),minimumAmountOut:text(q.minimumAmountOut),expiresAt:new Date(expires).toISOString(),path:path.map(addr),pools:pools.map(addr),tokenIn:input,tokenOut:output,amountIn:amount,slippageBps:slippage};
 }
+
+export function parseRoutes(values: unknown[], input: Token, output: Token, amount: string, slippage: number): TradingQuote[] {
+ const routes: TradingQuote[] = [];
+ let expired = false;
+ for (const value of values) {
+  try {
+   routes.push(parseQuote(value, input, output, amount, slippage));
+  } catch (error) {
+   // A rejected venue must not invalidate other independently verified routes.
+   if (error instanceof ExpiredQuoteError) expired = true;
+  }
+ }
+ if (!routes.length) {
+  if (expired) throw new ExpiredQuoteError();
+  throw new Error('No available routes.');
+ }
+ return routes.sort((a,b)=>BigInt(a.amountOut)>BigInt(b.amountOut)?-1:BigInt(a.amountOut)<BigInt(b.amountOut)?1:0);
+}
+
 export type Intent = {kind:'swap';quote:TradingQuote;deadlineSeconds?:number} | {kind:'wrap';amount:string} | {kind:'unwrap';amount:string} | {kind:'add'|'remove';venue?:LiquidityVenue;tokenA:Token;tokenB:Token;amountA:string;amountB:string;slippageBps:number;pool:Address};
 export type Review = {transaction:WalletTransaction;title:string;lines:string[];approval:boolean;addresses:Address[];pool?:{address:Address;tokenA:Address;tokenB:Address}};
 function quantity(value: string, token:Token) {
@@ -66,7 +102,7 @@ export function validatePreparation(raw:unknown,intent:Intent,wallet:string):Rev
    transaction:{from:account,to:token,data:encodeFunctionData({abi,functionName:'approve',args:[router,amount]}),value:'0x0',chainId:'0x4c18',expiresAt:Date.now()+60_000}};
  }
  requireThat(r.status==='prepared' && same(r.recipient,account));
- const expires=Date.parse(text(r.expiresAt));requireThat(expires>Date.now() && expires<=Date.now()+15_000);
+ const expires=localExpiry(r.expiresAt);
  let data:Hex, target:Address=router, value=BigInt(0),title='Review swap';const lines:string[]=[];
  if(intent.kind==='wrap'||intent.kind==='unwrap') {
   target=WQMS;value=intent.kind==='wrap'?uint(intent.amount):BigInt(0);

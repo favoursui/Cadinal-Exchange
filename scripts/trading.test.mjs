@@ -120,3 +120,36 @@ test('trading errors show only approved copy, including for unknown server respo
  assert.equal(userError(new Error('internal provider details'),'Check your wallet.'),'Check your wallet.');
  assert.equal(userError({code:4001,message:'debug details'},'fallback'),'Wallet request declined.');
 });
+
+test('quote and preparation tolerate small clock offsets without extending validity', t=>{
+ const now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ const at=offset=>new Date(now+offset).toISOString();
+ const raw={...quote(),router:ROUTER,chainId:19480,tokenIn:WQMS,tokenOut:usdc,quotedAt:at(1600),expiresAt:at(16600)};
+ const parse=patch=>parseQuote({...raw,...patch},'WQMS','USDC','1000',50);
+ assert.equal(parse({}).expiresAt,at(15000));
+ assert.equal(parse({quotedAt:at(-1600),expiresAt:at(13400)}).expiresAt,at(13400));
+ assert.throws(()=>parse({quotedAt:at(3100),expiresAt:at(18100)}));
+ assert.throws(()=>parse({quotedAt:at(0)}));
+ assert.throws(()=>parse({quotedAt:at(-15000),expiresAt:at(0)}));
+ const {response,intent}=swap();
+ response.expiresAt=at(16600);
+ assert.equal(validatePreparation(response,intent,account).transaction.expiresAt,now+15000);
+ response.expiresAt=at(19000);
+ assert.throws(()=>validatePreparation(response,intent,account));
+});
+
+test('route selection isolates expired or invalid venues and ranks only valid quotes',()=>{
+ const {parseRoutes,ExpiredQuoteError}=loadTS('src/features/trading/validation.ts');
+ const {CADINAL_LIQUIDITY_DEPLOYMENT:c}=loadTS('src/lib/config/cadinal-deployment.ts');
+ const q={...quote(),router:ROUTER,chainId:19480,tokenIn:WQMS,tokenOut:usdc};
+ const cadinal={...q,venue:'cadinal',router:c.router,amountOut:'3000',minimumAmountOut:'2985'};
+ const expired={...cadinal,expiresAt:new Date(0).toISOString()};
+ const invalid={...cadinal,router:ROUTER};
+ const routes=values=>parseRoutes(values,'WQMS','USDC','1000',50).map(q=>q.venue);
+ assert.deepEqual(routes([expired,q]),['qwap']);
+ assert.deepEqual(routes([null,q,invalid]),['qwap']);
+ assert.deepEqual(routes([q,cadinal]),['cadinal','qwap']);
+ assert.throws(()=>routes([expired]),ExpiredQuoteError);
+ assert.throws(()=>routes([invalid,null]),/No available routes/);
+});
