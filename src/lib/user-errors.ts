@@ -26,14 +26,17 @@ const messages = new Map<string, string>([
 
 // Only local copy can reach the UI, even when a provider returns a raw error.
 export class RequestError extends Error {
+  readonly expired: boolean;
   constructor(code: unknown, status: number) {
     const message = typeof code === 'string' ? messages.get(code) : undefined;
     super(message ?? (status === 429 ? 'Too many requests. Please wait a moment.'
       : 'Request unavailable. Please try again later.'));
+    this.expired = code === 'QUOTE_EXPIRED' || code === 'QUOTE_EXPIRED_OR_UNKNOWN' || code === 'PREPARATION_EXPIRED';
   }
 }
 
 const localMessages = new Map<string, string>([
+  ['Invalid response timing.', 'Check your device clock and refresh the page.'],
   ['No available routes.', noRoute],
   ['Not enough native QMS for transaction value and gas.', gasBalance],
   ['Balance is too low after reserving QMS for gas.', gasBalance],

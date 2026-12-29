@@ -2,7 +2,7 @@ import { encodeFunctionData, getAddress, type Address, type Hex } from 'viem';
 import { tokenMetadata, type Token } from '@/lib/config/tokens';
 import type { WalletTransaction } from '@/features/wallet/controller';
 import { abi, ROUTER, WQMS, NATIVE } from './contracts';
-import { object, text, uint } from './api';
+import { object, text, uint, type ResponseClock } from './api';
 import { liquidityContracts, type LiquidityVenue } from './liquidity-contracts';
 export const same = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 export const addr = (value: unknown): Address => getAddress(text(value));
@@ -15,20 +15,21 @@ const validityMs = 15_000;
 const clockSkewMs = 3_000;
 export class ExpiredQuoteError extends Error {}
 
-function localExpiry(expiresAt: unknown, quotedAt?: unknown): number {
+function localExpiry(expiresAt: unknown, clock?: ResponseClock, quotedAt?: unknown): number {
  const now = Date.now();
  const expires = Date.parse(text(expiresAt));
- requireThat(Number.isFinite(expires) && expires <= now + validityMs + clockSkewMs);
+ const reference = clock?.serverMs ?? now;
+ requireThat(Number.isFinite(expires) && expires <= reference + validityMs + (clock ? 0 : clockSkewMs));
  if (quotedAt !== undefined) {
   const issued = Date.parse(text(quotedAt));
-  requireThat(issued < expires && expires - issued <= validityMs);
+  requireThat(issued < expires && expires - issued <= validityMs && (!clock || issued <= reference));
  }
- if (expires <= now) throw new ExpiredQuoteError();
- // Clock tolerance never extends the server deadline or grants more than 15s locally.
- return Math.min(expires, now + validityMs);
+ const local = clock ? clock.localMs + (expires - reference) : expires;
+ if (local <= now) throw new ExpiredQuoteError();
+ return Math.min(local, now + validityMs);
 }
 
-export function parseQuote(value: unknown, input: Token, output: Token, amount: string, slippage: number): TradingQuote {
+export function parseQuote(value: unknown, input: Token, output: Token, amount: string, slippage: number, clock?: ResponseClock): TradingQuote {
  const q=object(value), path=(q.path as unknown[]), pools=(q.pools as unknown[]);
  requireThat(q.venue==='qwap'||q.venue==='cadinal');
  const venue=q.venue as LiquidityVenue;
@@ -37,16 +38,16 @@ export function parseQuote(value: unknown, input: Token, output: Token, amount: 
  requireThat(Array.isArray(pools) && pools.length===path.length-1);
  requireThat(uint(q.amountOut)>BigInt(0) && uint(q.minimumAmountOut)>BigInt(0) && uint(q.minimumAmountOut)===uint(q.amountOut)*BigInt(10000-slippage)/BigInt(10000));
  requireThat(/^[0-9a-f-]{36}$/i.test(text(q.quoteId)) && text(q.venueName).length>0 && text(q.venueName).length<=80);
- const expires=localExpiry(q.expiresAt,q.quotedAt);
+ const expires=localExpiry(q.expiresAt,clock,q.quotedAt);
  return {quoteId:text(q.quoteId),venue,venueName:venue==='cadinal'?'Cadinal':'QWAP',amountOut:text(q.amountOut),minimumAmountOut:text(q.minimumAmountOut),expiresAt:new Date(expires).toISOString(),path:path.map(addr),pools:pools.map(addr),tokenIn:input,tokenOut:output,amountIn:amount,slippageBps:slippage};
 }
 
-export function parseRoutes(values: unknown[], input: Token, output: Token, amount: string, slippage: number): TradingQuote[] {
+export function parseRoutes(values: unknown[], input: Token, output: Token, amount: string, slippage: number, clock?: ResponseClock): TradingQuote[] {
  const routes: TradingQuote[] = [];
  let expired = false;
  for (const value of values) {
   try {
-   routes.push(parseQuote(value, input, output, amount, slippage));
+   routes.push(parseQuote(value, input, output, amount, slippage, clock));
   } catch (error) {
    // A rejected venue must not invalidate other independently verified routes.
    if (error instanceof ExpiredQuoteError) expired = true;
@@ -70,7 +71,7 @@ export function requestFor(intent:Intent, wallet:string) {
  if(intent.kind==='wrap'||intent.kind==='unwrap')return {path:'/v1/native/prepare',body:{chainId:19480,operation:intent.kind,amount:intent.amount,wallet}};
  return {path:`/v1/liquidity/${intent.kind}/prepare`,body:{chainId:19480,venue:intent.venue??'qwap',tokenA:addressOf(intent.tokenA),tokenB:addressOf(intent.tokenB),slippageBps:intent.slippageBps,wallet,...(intent.kind==='add'?{amountADesired:intent.amountA,amountBDesired:intent.amountB}:{liquidity:intent.amountA})}};
 }
-export function validatePreparation(raw:unknown,intent:Intent,wallet:string):Review {
+export function validatePreparation(raw:unknown,intent:Intent,wallet:string,clock?:ResponseClock):Review {
  const r=object(raw); requireThat(r.chainId===19480 && !r.cadinalFee && !r.cardinalFee);
  const router=intent.kind==='add'||intent.kind==='remove'?liquidityContracts(intent.venue??'qwap').router:intent.kind==='swap'?liquidityContracts(intent.quote.venue as LiquidityVenue).router:ROUTER;
  const account=getAddress(wallet), addresses:Address[]=[router];
@@ -102,7 +103,7 @@ export function validatePreparation(raw:unknown,intent:Intent,wallet:string):Rev
    transaction:{from:account,to:token,data:encodeFunctionData({abi,functionName:'approve',args:[router,amount]}),value:'0x0',chainId:'0x4c18',expiresAt:Date.now()+60_000}};
  }
  requireThat(r.status==='prepared' && same(r.recipient,account));
- const expires=localExpiry(r.expiresAt);
+ const expires=localExpiry(r.expiresAt,clock);
  let data:Hex, target:Address=router, value=BigInt(0),title='Review swap';const lines:string[]=[];
  if(intent.kind==='wrap'||intent.kind==='unwrap') {
   target=WQMS;value=intent.kind==='wrap'?uint(intent.amount):BigInt(0);
@@ -112,7 +113,7 @@ export function validatePreparation(raw:unknown,intent:Intent,wallet:string):Rev
  } else {
   const duration=intent.kind==='swap'?(intent.deadlineSeconds??120):120;
   requireThat(Number.isInteger(duration)&&duration>=60&&duration<=1800);
-  const nowSeconds=Math.floor(Date.now()/1000);
+  const nowSeconds=Math.floor((clock?.serverMs ?? Date.now())/1000);
   const deadline=uint(r.deadline);requireThat(deadline>BigInt(nowSeconds) && deadline<=BigInt(nowSeconds+duration+5));
   if(intent.kind==='swap')requireThat(deadline>=BigInt(nowSeconds+duration-35));
   if(intent.kind==='swap') {

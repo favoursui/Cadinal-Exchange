@@ -1,8 +1,8 @@
 "use client";
-import { userError } from '@/lib/user-errors';
+import { RequestError, userError } from '@/lib/user-errors';
 import {useEffect,useState} from 'react';
 import {tokenMetadata,type Token} from '@/lib/config/tokens';
-import {api} from '@/features/trading/api';
+import {timedApi} from '@/features/trading/api';
 import {ExpiredQuoteError,parseRoutes,type TradingQuote} from '@/features/trading/validation';
 export function baseUnits(amount:string,decimals:number):string|null {
  if(!/^\d+(?:\.\d*)?$/.test(amount)||amount.length>79)return null;
@@ -39,10 +39,10 @@ export function useRouteQuote(input:Token,output:Token,amount:string,slippage:st
    inFlight=true;
    setResult({key,quotes:[],status:'Finding route…'});
    try {
-    const data=await api('/v1/quotes',{chainId:19480,tokenIn:tokenMetadata[input].address,tokenOut:tokenMetadata[output].address,amountIn,slippageBps},controller.signal);
+    const {data,clock}=await timedApi('/v1/quotes',{chainId:19480,tokenIn:tokenMetadata[input].address,tokenOut:tokenMetadata[output].address,amountIn,slippageBps},controller.signal);
     if(controller.signal.aborted)return;
     if(!Array.isArray(data.quotes))throw new Error('Invalid quotes.');
-    const quotes=parseRoutes(data.quotes,input,output,amountIn!,slippageBps);
+    const quotes=parseRoutes(data.quotes,input,output,amountIn!,slippageBps,clock);
     retriedExpiry=false;
     expiresAt=Math.min(...quotes.map(q=>Date.parse(q.expiresAt)));
     setResult({key,quotes,status:'Available routes · before gas'});
@@ -55,7 +55,7 @@ export function useRouteQuote(input:Token,output:Token,amount:string,slippage:st
    } catch(e) {
     if(!controller.signal.aborted){
      expiresAt=0;
-     if(e instanceof ExpiredQuoteError && !retriedExpiry){
+     if((e instanceof ExpiredQuoteError || (e instanceof RequestError && e.expired)) && !retriedExpiry){
       retriedExpiry=true;
       setResult({key,quotes:[],status:'Refreshing quote…'});
       schedule(500);

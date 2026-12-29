@@ -153,3 +153,45 @@ test('route selection isolates expired or invalid venues and ranks only valid qu
  assert.throws(()=>routes([expired]),ExpiredQuoteError);
  assert.throws(()=>routes([invalid,null]),/No available routes/);
 });
+
+test('API timing handles production clock offsets without extending quote or review life',async t=>{
+ const {timedApi}=loadTS('src/features/trading/api.ts');
+ const {parseRoutes,ExpiredQuoteError}=loadTS('src/features/trading/validation.ts');
+ const now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ const base=process.env.NEXT_PUBLIC_API_BASE_URL;
+ process.env.NEXT_PUBLIC_API_BASE_URL='https://example.invalid';
+ t.after(()=>{if(base===undefined)delete process.env.NEXT_PUBLIC_API_BASE_URL;else process.env.NEXT_PUBLIC_API_BASE_URL=base;});
+ const fetchMock=t.mock.method(globalThis,'fetch');
+ let elapsed=0;
+ t.mock.method(performance,'now',()=>elapsed);
+ for(const skew of [3570,3213,2950,-10000,12000]){
+  const server=now+skew, at=ms=>new Date(server+ms).toISOString();
+  const raw={...quote(),router:ROUTER,chainId:19480,tokenIn:WQMS,tokenOut:usdc,quotedAt:at(0),expiresAt:at(15000)};
+  fetchMock.mock.mockImplementation(async()=>{
+   elapsed+=8400;
+   return Response.json({quotes:[raw]},{headers:{'X-Cadinal-Time-Ms':String(server),'X-Cadinal-Processing-Ms':'8000'}});
+  });
+  const {data,clock}=await timedApi('/v1/quotes',{});
+  const [route]=parseRoutes(data.quotes,'WQMS','USDC','1000',50,clock);
+  assert.equal(Date.parse(route.expiresAt),now+14600);
+  const {response,intent}=swap('QMS','USDC');
+  response.expiresAt=at(12000);
+  const deadline=BigInt(Math.floor(server/1000)+120);
+  response.deadline=deadline.toString();
+  response.transaction.data=encodeFunctionData({abi,functionName:'swapExactETHForTokens',args:[1990n,intent.quote.path,account,deadline]});
+  assert.equal(validatePreparation(response,intent,account,clock).transaction.expiresAt,now+11600);
+  response.expiresAt=at(350);
+  assert.throws(()=>validatePreparation(response,intent,account,clock),ExpiredQuoteError);
+  assert.throws(()=>parseQuote({...raw,quotedAt:at(-14800),expiresAt:at(200)},'WQMS','USDC','1000',50,clock),ExpiredQuoteError);
+  assert.throws(()=>parseQuote({...raw,expiresAt:at(15001)},'WQMS','USDC','1000',50,clock));
+ }
+});
+
+test('rejects partial, implausible or malformed timing headers',()=>{
+ const {responseClock}=loadTS('src/features/trading/api.ts');
+ const headers=(server,processing)=>new Headers({'X-Cadinal-Time-Ms':String(server),'X-Cadinal-Processing-Ms':String(processing)});
+ assert.equal(responseClock(new Headers(),100),undefined);
+ assert.throws(()=>responseClock(new Headers({'X-Cadinal-Time-Ms':String(Date.now())}),100));
+ for(const h of [headers('bad',50),headers(Date.now()+60000,50),headers(Date.now(),500),headers(Date.now(),-1)])assert.throws(()=>responseClock(h,100));
+});
