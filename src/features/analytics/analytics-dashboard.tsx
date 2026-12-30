@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api, object } from "@/features/trading/api";
+import { useId, useState } from "react";
+import { useAnalytics } from "./use-analytics";
+import { object } from "@/features/trading/api";
 import styles from "./analytics.module.css";
 
-type UsersMetric = { status: "indexing" | "ready" | "unavailable"; totalUsers: string | null; block?: string };
 const transactionRanges = ["24H", "7D", "30D", "90D", "1Y", "ALL"] as const;
 
 function useDatePicker(preset:string) {
@@ -30,39 +30,17 @@ function useDatePicker(preset:string) {
 
 function TransactionsCard() {
   const [range, setRange] = useState<(typeof transactionRanges)[number]>("24H");
-  const [points, setPoints] = useState<{start:number; count:number}[]>([]);
-  const [message, setMessage] = useState("Loading transactions");
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    setPoints([]);
-    setMessage("Loading transactions");
-    async function refresh() {
-      try {
-        const data = object(await api("/v1/analytics/transactions?range=" + range, undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "indexing") {
-          setPoints([]);
-          setMessage("Indexing confirmed transactions");
-        } else {
-          if (data.status !== "ready" || !Array.isArray(data.buckets) || data.buckets.length > 24) throw new Error("Invalid history");
-          const buckets = data.buckets.map(value => {
-            const { start, count } = object(value);
-            if (typeof start !== "number" || typeof count !== "number" || !Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid bucket");
-            return {start,count};
-          });
-          setPoints(buckets);
-          setMessage("No confirmed swaps in this period");
-        }
-      } catch {
-        if (!controller.signal.aborted) { setPoints([]); setMessage("Transaction history unavailable"); }
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [range]);
+  const {value, message, delay} = useAnalytics("transactions?range=" + range, "transactions", data => {
+    if (data.status !== "ready" || !Array.isArray(data.buckets) || data.buckets.length > 24) throw new Error("Invalid history");
+    if (data.liquidityPending === true) return null;
+    const buckets = data.buckets.map(value => {
+      const { start, count } = object(value);
+      if (typeof start !== "number" || typeof count !== "number" || !Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid bucket");
+      return {start,count};
+    });
+    return buckets;
+  });
+  const points = value ?? [];
   const peak = Math.max(0, ...points.map(point => point.count));
   return <article className={styles.panel + " " + styles.transactionsPanel}>
     <header className={styles.volumeHeader}>
@@ -71,56 +49,84 @@ function TransactionsCard() {
         {transactionRanges.map(value => <button key={value} type="button" aria-pressed={range === value} onClick={() => setRange(value)}>{value}</button>)}
       </div>
     </header>
+    <small className={styles.activityNote}>{delay || "Swaps, deposits and withdrawals"}</small>
     {peak > 0 ? <figure className={styles.txFigure}>
-      <div className={styles.txBars} aria-label="Confirmed swap transactions">
+      <div className={styles.txBars} aria-label="Confirmed swap and liquidity transactions">
         {points.map(point => {
           const label = new Date(point.start * 1000).toLocaleString() + " · " + point.count + " transactions";
           return <div key={point.start} title={label} role="img" aria-label={label} style={{height: (100 * point.count / peak) + "%"}} />;
         })}
       </div>
       <figcaption>{new Date(points[0]!.start * 1000).toLocaleString()} · {points.reduce((sum,point) => sum + point.count, 0).toLocaleString()} transactions</figcaption>
-    </figure> : <div className={styles.emptyChart} role="status">{message}</div>}
+    </figure> : <div className={styles.emptyChart} role="status">{value === null ? "Indexing deposits and withdrawals" : value ? "No confirmed transactions in this period" : message}</div>}
   </article>;
 }
 
 const feePeriods = ["24h", "7d", "30d"] as const;
 
-function TokenTotals({period}: {period?: (typeof feePeriods)[number]}) {
-  const [values, setValues] = useState<string[]>([]);
-  const [detail, setDetail] = useState(period ? "Loading fees" : "Loading withdrawals");
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = object(await api(period ? "/v1/analytics/fees?range=" + period : "/v1/analytics/withdrawals", undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "disabled" || data.status === "indexing") {
-          setValues([]);
-          setDetail(data.status === "disabled" ? "Fee collection disabled" : (period ? "Indexing fees" : "Indexing withdrawals"));
-        } else {
-          if (data.status !== "ready" || !Array.isArray(data.totals)) throw new Error("Invalid fee totals");
-          const totals = data.totals.map(value => {
-            const {symbol, amount} = object(value);
-            if (typeof symbol !== "string" || typeof amount !== "string" || !/^\d+(?:\.\d+)?$/.test(amount)) throw new Error("Invalid fee amount");
-            return amount + " " + symbol;
-          });
-          setValues(totals.length ? totals : ["0"]);
-          setDetail(period ? "Cadinal routing fees" : "Cadinal pools · listed tokens");
-        }
-      } catch {
-        if (!controller.signal.aborted) { setValues([]); setDetail(period ? "Fees unavailable" : "Withdrawals unavailable"); }
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
+function TokenTotals({kind, period}: {kind: "deposits" | "withdrawals" | "fees"; period?: (typeof feePeriods)[number]}) {
+  const fees = kind === "fees";
+  const path = fees ? "fees?kind=pool&range=" + period : kind;
+  const {value, message, delay} = useAnalytics(path, kind, data => {
+    if (!Array.isArray(data.totals)) throw new Error("Invalid token totals");
+    return data.totals.map(item => {
+      const {symbol, amount} = object(item);
+      if (typeof symbol !== "string" || typeof amount !== "string" || !/^\d+(?:\.\d+)?$/.test(amount)) {
+        throw new Error("Invalid token amount");
       }
-    }
-    void refresh();
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [period]);
-  return <>{(values.length ? values : ["—"]).map(value => <strong key={value}>{value}</strong>)}<small>{detail}</small></>;
+      const display = Number(amount).toLocaleString("en-US", {maximumSignificantDigits: 6});
+      return <span key={symbol} title={amount + " " + symbol}>{display} {symbol}</span>;
+    });
+  });
+  return <>
+    <strong className={styles.tokenTotals}>{value ? value.length ? value : "0" : "—"}</strong>
+    <small>{!value ? message : delay || (fees ? "Est. Cadinal pool fees · 0.3% per hop" : "Cadinal pools · listed tokens")}</small>
+  </>;
 }
 
 type ChartMode = "bars" | "line" | "area";
+type ChartPoint = { x: number; y: number };
+
+function CurvedSeries({ points, mode }: { points: ChartPoint[]; mode: "line" | "area" }) {
+  const gradientId = useId();
+  const first = points[0];
+  if (!first) return null;
+  if (points.length === 1) {
+    return <circle cx={first.x} cy={Math.min(98, Math.max(2, first.y))} r="2" fill="currentColor" />;
+  }
+
+  // Equally spaced buckets: flatten peaks and use the harmonic mean elsewhere
+  // so the curve passes through each value without overshooting its neighbors.
+  const tangents = points.map(({ y }, i) => {
+    if (i === 0) return points[1].y - y;
+    if (i === points.length - 1) return y - points[i - 1].y;
+    const before = y - points[i - 1].y;
+    const after = points[i + 1].y - y;
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  });
+  let path = `M ${first.x} ${first.y}`;
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const next = points[i];
+    const dx = (next.x - prev.x) / 3;
+    path += ` C ${prev.x + dx} ${prev.y + tangents[i - 1] / 3} ${next.x - dx} ${next.y - tangents[i] / 3} ${next.x} ${next.y}`;
+  }
+
+  return <>
+    {mode === "area" && <>
+      <defs>
+        <linearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.5" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+      <path d={`${path} V 100 H ${first.x} Z`} fill={`url(#${gradientId})`} />
+    </>}
+    <path d={path} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+      strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+  </>;
+}
+
 function ChartIcon({ kind }: { kind: ChartMode | "calendar" }) {
   const drawing = {
     bars: <path d="M3 3v14h14M7 13V8m4 5V4m4 9v-3" />,
@@ -159,49 +165,37 @@ function VolumeCard() {
   const picker = useDatePicker(volumeWindows[range]);
   const {query,custom} = picker;
   const period = picker.label ?? range;
-  const [series, setSeries] = useState<{range:string; points:{start:number; raw:bigint; priced:number; swaps:number}[]; status:string}>();
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = object(await api("/v1/analytics/transactions?" + query, undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "indexing") {
-          setSeries({range:query, points:[], status:"Indexing confirmed swaps"});
-        } else {
-          if (data.status !== "ready" || !Array.isArray(data.buckets) || data.buckets.length > 24) throw new Error("Invalid volume history");
-          const points = data.buckets.map(value => {
-            const {start, usdVolumeRaw, priced, swaps} = object(value);
-            if (typeof start !== "number" || !Number.isSafeInteger(start) || typeof usdVolumeRaw !== "string" ||
-                !/^\d{1,100}$/.test(usdVolumeRaw)) throw new Error("Invalid volume bucket");
-            if (typeof priced !== "number" || typeof swaps !== "number" || !Number.isSafeInteger(priced) ||
-                !Number.isSafeInteger(swaps) || priced < 0 || priced > swaps) throw new Error("Invalid price coverage");
-            return {start, raw:BigInt(usdVolumeRaw), priced, swaps};
-          });
-          setSeries({range:query, points, status:"No priced volume in this period"});
-        }
-      } catch {
-        if (!controller.signal.aborted) setSeries({range:query, points:[], status:"Volume history unavailable"});
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => {controller.abort(); window.clearTimeout(timer);};
-  }, [query]);
-  const current = series?.range === query ? series : undefined;
-  const points = current?.points ?? [];
+  const {value, message, delay} = useAnalytics("transactions?" + query, "volume history", data => {
+    if (data.status !== "ready" || !Array.isArray(data.buckets) || data.buckets.length > 24) throw new Error("Invalid volume history");
+    const points = data.buckets.map(value => {
+      const {start, usdVolumeRaw, priced, swaps} = object(value);
+      if (typeof start !== "number" || !Number.isSafeInteger(start) || typeof usdVolumeRaw !== "string" ||
+          !/^\d{1,100}$/.test(usdVolumeRaw)) throw new Error("Invalid volume bucket");
+      if (typeof priced !== "number" || typeof swaps !== "number" || !Number.isSafeInteger(priced) ||
+          !Number.isSafeInteger(swaps) || priced < 0 || priced > swaps) throw new Error("Invalid price coverage");
+      return {start, raw:BigInt(usdVolumeRaw), priced, swaps};
+    });
+    return points;
+  });
+  const points = value ?? [];
   const priced = points.reduce((n,p) => n+p.priced,0);
   const swaps = points.reduce((n,p) => n+p.swaps,0);
   const total = points.reduce((sum, p) => sum + p.raw, BigInt(0));
   const peak = points.reduce((max, p) => p.raw > max ? p.raw : max, BigInt(0));
+  const inset = mode === "bars" ? 0 : 1;
+  const step = 240 / Math.max(1, points.length);
   const bars = points.map((p,i) => ({
-    x:(i + 0.5) * 240 / points.length,
-    y:100 - 100 * Number(p.raw) / Number(peak || BigInt(1)),
-    label:new Date(p.start * 1000).toLocaleString() + " · $" + formatVolume(p.raw) + " · " + p.priced + "/" + p.swaps + " priced",
+    unpriced: p.swaps > 0 && !p.priced,
+    x:(i + 0.5) * step,
+    y:100 - inset - (100 - 2 * inset) * Number(p.raw) / Number(peak || BigInt(1)),
+    label:new Date(p.start * 1000).toLocaleString() + (p.swaps && !p.priced ? " · Unpriced" : " · $" + formatVolume(p.raw)) + " · " + p.priced + "/" + p.swaps + " priced",
   }));
-  const line = bars.map(b => b.x + "," + b.y).join(" ");
+  // No trading in a bucket is a real zero. Missing prices are a gap.
+  const segments: ChartPoint[][] = [[]];
+  for (const bar of bars) {
+    if (bar.unpriced) segments.push([]);
+    else segments[segments.length - 1].push(bar);
+  }
   return <article className={styles.panel + " " + styles.featurePanel + " " + styles.volumePanel}>
     <header className={styles.volumeHeader}>
       <h2>Total Volume</h2>
@@ -216,98 +210,54 @@ function VolumeCard() {
     {picker.form}
     <div className={styles.featureValue}><strong>{points.length && (priced || !swaps) ? "$"+formatVolume(total) : "—"}</strong></div>
     <div className={styles.volumeChanges}><span>Estimated USD · {period}{points.length > 0 && ` · ${priced} of ${swaps} swaps priced`}</span></div>
+    {delay && <small className={styles.activityNote}>{delay}</small>}
     <div className={styles.volumePlot}>
       <span aria-hidden="true" className={styles.volumeWatermark}>Cadinal</span>
       {peak > BigInt(0) ? <svg className={styles.volumeSeries} viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label={period + " estimated USD swap volume"}>
-        {mode === "area" && <polygon points={bars[0]!.x + ",100 " + line + " " + bars[bars.length-1]!.x + ",100"} fill="currentColor" opacity=".25" />}
-        {mode !== "bars" && <polyline points={line} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+        {mode !== "bars" && segments.map(segment => segment.length > 0 &&
+          <CurvedSeries key={segment[0].x} points={segment} mode={mode} />)}
         {bars.map((b,i) => <g key={points[i]!.start}>
-          {mode === "bars" && <rect x={b.x-4} y={b.y} width="8" height={100-b.y} fill="currentColor" />}
-          <rect x={b.x-5} width="10" height="100" fill="transparent"><title>{b.label}</title></rect>
+          {mode === "bars" && <rect x={b.x-step*.4} y={b.y} width={step*.8} height={100-b.y} fill="currentColor" />}
+          <rect x={b.x-step/2} width={step} height="100" fill="transparent"><title>{b.label}</title></rect>
         </g>)}
-      </svg> : <span className={styles.volumeEmpty} role="status">{current?.status ?? "Loading volume history"}</span>}
+      </svg> : <span className={styles.volumeEmpty} role="status">{value ? "No priced volume in this period" : message}</span>}
     </div>
   </article>;
 }
 
 export function AnalyticsDashboard() {
-  const [trades, setTrades] = useState<{swaps: string; traders: string; volume:string; daily:string; coverage:string; dailyCoverage:string} | null>(null);
-  const [tradeStatus, setTradeStatus] = useState("Loading confirmed trades");
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = object(await api("/v1/analytics/trades", undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "indexing") {
-          setTrades(null);
-          setTradeStatus("Indexing confirmed trades");
-        } else {
-          if (data.status !== "ready" || typeof data.swaps !== "string" || typeof data.traders !== "string" ||
-              !/^\d{1,30}$/.test(data.swaps) || !/^\d{1,30}$/.test(data.traders)) throw new Error("Invalid trade counts");
-          const displayVolume = (value: unknown) => {
-            if (typeof value !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(value)) return "—";
-            const [whole, fraction] = value.split(".");
-            return BigInt(whole!).toLocaleString("en-US") + (fraction ? "." + fraction : "");
-          };
-          if (![data.priced,data.priced24h,data.swaps24h].every(v => typeof v === "string" && /^\d+$/.test(v)) ||
-              [data.usdVolume,data.usdVolume24h].some(v => displayVolume(v) === "—")) throw new Error("Invalid USD metrics");
-          setTrades({volume: data.priced === "0" && data.swaps !== "0" ? "—" : "$"+displayVolume(data.usdVolume),
-            daily: data.priced24h === "0" && data.swaps24h !== "0" ? "—" : "$"+displayVolume(data.usdVolume24h),
-            coverage:`${data.priced} of ${data.swaps} swaps priced`, dailyCoverage:`${data.priced24h} of ${data.swaps24h} swaps priced`, swaps: BigInt(data.swaps).toLocaleString("en-US"), traders: BigInt(data.traders).toLocaleString("en-US")});
-          setTradeStatus("Confirmed swaps");
-        }
-      } catch {
-        if (!controller.signal.aborted) { setTrades(null); setTradeStatus("Analytics unavailable"); }
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, []);
-  const [usersMetric, setUsersMetric] = useState<UsersMetric>({ status: "indexing", totalUsers: null });
   const [feePeriod, setFeePeriod] = useState<(typeof feePeriods)[number]>("24h");
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    let timer: number | undefined;
-    const refreshUsers = async () => {
-      try {
-        const data = object(await api("/v1/analytics/users", undefined, controller.signal));
-        if (data.chainId !== 19480 || data.metric !== "unique_successful_swap_or_lp_wallets" ||
-          !["indexing", "ready", "unavailable"].includes(String(data.status)) ||
-          !(data.totalUsers === null || (typeof data.totalUsers === "string" && /^(0|[1-9][0-9]{0,30})$/.test(data.totalUsers)))) {
-          throw new Error("Invalid analytics response.");
-        }
-        const metric: UsersMetric = { status: data.status as UsersMetric["status"], totalUsers: data.totalUsers };
-        if (metric.status === "indexing" && typeof data.lastScannedBlock === "string" && /^[0-9]+$/.test(data.lastScannedBlock)) {
-          metric.block = data.lastScannedBlock;
-        }
-        if (metric.status === "ready") {
-          const blocks = Object.values(object(data.indexedThrough));
-          if (metric.totalUsers === null || !blocks.length ||
-              !blocks.every((block): block is string => typeof block === "string" && /^[0-9]+$/.test(block))) {
-            throw new Error("Invalid analytics checkpoint.");
-          }
-          metric.block = blocks.reduce((a, b) => BigInt(a) < BigInt(b) ? a : b);
-        }
-        if (active) setUsersMetric(metric);
-      } catch {
-        if (active && !controller.signal.aborted) setUsersMetric({ status: "unavailable", totalUsers: null });
-      } finally {
-        if (active) timer = window.setTimeout(refreshUsers, 30_000);
-      }
+  const tradeData = useAnalytics("trades", "confirmed trades", data => {
+    if (data.status !== "ready" || typeof data.swaps !== "string" || typeof data.traders !== "string" ||
+        !/^\d{1,30}$/.test(data.swaps) || !/^\d{1,30}$/.test(data.traders)) throw new Error("Invalid trade counts");
+    const displayVolume = (value: unknown) => {
+      if (typeof value !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(value)) return "—";
+      const [whole, fraction] = value.split(".");
+      return BigInt(whole!).toLocaleString("en-US") + (fraction ? "." + fraction : "");
     };
-    void refreshUsers();
-    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, []);
-
+    if (![data.priced,data.priced24h,data.swaps24h].every(v => typeof v === "string" && /^\d+$/.test(v)) ||
+        [data.usdVolume,data.usdVolume24h].some(v => displayVolume(v) === "—")) throw new Error("Invalid USD metrics");
+    return {volume: data.priced === "0" && data.swaps !== "0" ? "—" : "$"+displayVolume(data.usdVolume),
+      daily: data.priced24h === "0" && data.swaps24h !== "0" ? "—" : "$"+displayVolume(data.usdVolume24h),
+      coverage:`${data.priced} of ${data.swaps} swaps priced`, dailyCoverage:`${data.priced24h} of ${data.swaps24h} swaps priced`, swaps: BigInt(data.swaps).toLocaleString("en-US"), traders: BigInt(data.traders).toLocaleString("en-US")};
+  });
+  const trades = tradeData.value;
+  const tradeStatus = trades ? "Confirmed swaps" : tradeData.message;
+  const users = useAnalytics("users", "swap and LP history", data => {
+    const blocks = Object.values(object(data.indexedThrough));
+    if (data.chainId !== 19480 || data.metric !== "unique_successful_swap_or_lp_wallets" ||
+        typeof data.totalUsers !== "string" || !/^(0|[1-9][0-9]{0,30})$/.test(data.totalUsers) ||
+        !blocks.length || !blocks.every((block): block is string => typeof block === "string" && /^[0-9]+$/.test(block))) {
+      throw new Error("Invalid user snapshot");
+    }
+    return { total: BigInt(data.totalUsers).toLocaleString("en-US"),
+      block: blocks.reduce((a, b) => BigInt(a) < BigInt(b) ? a : b) };
+  });
 
   return <div className={styles.dashboard}>
 
     <Section title="Live market snapshot" />
+    {tradeData.delay && <div role="status" className={styles.activityNote}>Swap totals · {tradeData.delay}</div>}
     <section className={styles.overview}>
       <VolumeCard />
       <div className={styles.sideOverview}>
@@ -361,7 +311,7 @@ export function AnalyticsDashboard() {
                 ))}
               </div>
             </div>
-            <TokenTotals key={feePeriod} period={feePeriod} />
+            <TokenTotals kind="fees" period={feePeriod} />
           </article>
         </div>
         <TransactionsCard />
@@ -378,15 +328,11 @@ export function AnalyticsDashboard() {
           All-Time Statistics
         </h2>
       </div>
-      <AllTimeMetric
-        label="Total Users"
-        value={usersMetric.status === "ready" && usersMetric.totalUsers !== null
-          ? new Intl.NumberFormat("en-US").format(BigInt(usersMetric.totalUsers)) : "—"}
-        detail={usersMetric.status === "ready" ? `Unique wallets through block ${usersMetric.block}` : usersMetric.status === "indexing" ? (usersMetric.block ? `Last indexed block ${usersMetric.block}` : "Indexing confirmed swap and LP history") : "Analytics unavailable"}
-      />
-      <AllTimeMetric label="Total Volume" value={trades?.volume ?? "—"} detail={`Estimated USD · ${trades?.coverage ?? tradeStatus}`} />
-      <AllTimeMetric label="Total Deposits (All Time)" />
-      <article className={styles.allTimeMetric}><span>Total Withdrawals (All Time)</span><TokenTotals /></article>
+      <AllTimeMetric label="Total Users" value={users.value?.total}
+        detail={users.value ? users.delay || "Unique wallets through block " + users.value.block : users.message} />
+      <AllTimeMetric label="Total Volume" value={trades?.volume ?? "—"} detail={tradeData.delay || `Estimated USD · ${trades?.coverage ?? tradeStatus}`} />
+      <article className={styles.allTimeMetric}><span>Total Deposits (All Time)</span><TokenTotals kind="deposits" /></article>
+      <article className={styles.allTimeMetric}><span>Total Withdrawals (All Time)</span><TokenTotals kind="withdrawals" /></article>
       <div className={styles.allTimeMetric} aria-hidden="true" />
     </section>
     <Section title="User Growth" />
@@ -407,12 +353,12 @@ export function AnalyticsDashboard() {
       <TopUsersCard />
     </section>
 
-    <footer className={styles.footer}>Data from Cadinal’s configured QMS Testnet contracts and API. Values are live snapshots, not historical records or financial advice.</footer>
+    <footer className={styles.footer}>Confirmed QMS testnet activity. User counts include swaps and liquidity actions. USD totals include priced swaps only.</footer>
   </div>;
 }
 
 function Section({ title }: { title: string }) { return <div className={styles.section}><span>{title}</span><i /></div>; }
-function AllTimeMetric({ label, value = "—", detail = "Not indexed yet" }: { label: string; value?: string; detail?: string }) {
+function AllTimeMetric({ label, value = "—", detail }: { label: string; value?: string; detail: string }) {
   return <article className={styles.allTimeMetric}><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>;
 }
 
@@ -424,107 +370,72 @@ function ActivitySeriesCard({series}: {series: "growth" | "trades" | "active" | 
   const [asset, setAsset] = useState("");
   const [range, setRange] = useState("M");
   const [mode, setMode] = useState<ChartMode>(growth ? "line" : "bars");
-  const [result, setResult] = useState<{range:string; points:{start:number; count:number; total:number}[]; message:string}>();
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = object(await api((trades ? "/v1/analytics/trade-counts" : "/v1/analytics/daily-users") + "?range=" + range + (growth ? "&series=growth" : "") + (asset ? "&asset=" + asset : ""), undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "indexing") {
-          setResult({range:range+asset, points:[], message:"Indexing confirmed swaps"});
-        } else {
-          if (data.status !== "ready" || !Array.isArray(data.buckets) || data.buckets.length > 365) throw new Error("Invalid wallet history");
-          const points = data.buckets.map(value => {
-            const {start,count,cumulative:total} = object(value);
-            if (typeof start !== "number" || !Number.isSafeInteger(start) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid wallet count");
-            if ((growth || trades) && (typeof total !== "number" || !Number.isSafeInteger(total) || total < count)) throw new Error("Invalid cumulative count");
-            return {start,count,total:growth || trades ? Number(total) : count};
-          });
-          setResult({range:range+asset, points, message:trades ? "No trades in this period" : growth ? "No new swap wallets in this period" : "No active swap wallets in this period"});
-        }
-      } catch {
-        if (!controller.signal.aborted) setResult({range:range+asset, points:[], message:"Activity history unavailable"});
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => {controller.abort(); window.clearTimeout(timer);};
-  }, [range,growth,trades,asset]);
-  const current = result?.range === range+asset ? result : undefined;
-  const points = (current?.points ?? []).map(p => ({...p, count:(growth || trades) && cumulative ? p.total : p.count}));
+  const path = (trades ? "trade-counts" : "daily-users") + "?range=" + range
+    + (growth ? "&series=growth" : series === "assetTraders" ? "&series=traders" : "")
+    + (asset ? "&asset=" + asset : "");
+  const {value, message, delay} = useAnalytics(path, "activity history", data => {
+    if (data.status !== "ready" || !Array.isArray(data.buckets) || data.buckets.length > 365) throw new Error("Invalid wallet history");
+    const points = data.buckets.map(value => {
+      const {start,count,cumulative:total} = object(value);
+      if (typeof start !== "number" || !Number.isSafeInteger(start) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid wallet count");
+      if ((growth || trades) && (typeof total !== "number" || !Number.isSafeInteger(total) || total < count)) throw new Error("Invalid cumulative count");
+      return {start,count,total:growth || trades ? Number(total) : count};
+    });
+    return points;
+  });
+  const points = (value ?? []).map(p => ({...p, count:(growth || trades) && cumulative ? p.total : p.count}));
+  const empty = trades ? "No trades in this period" : growth ? "No new users in this period" : "No active wallets in this period";
   const peak = Math.max(0,...points.map(p => p.count));
   const step = 365 / Math.max(1, points.length);
   const chart = points.map((p,i) => ({x:(i+.5)*step, y:99-98*p.count/(peak || 1),
     label:new Date(p.start*1000).toISOString().slice(0,10) + " UTC · " + p.count + (trades ? " trades" : " wallets")}));
-  const line = chart.map(p => p.x + "," + p.y).join(" ");
   return <article className={styles.activityCard}>
     <div className={styles.growthHeading}><h2>{titles[series]}</h2></div>
     {(trades || series === "assetTraders") && <label>Input asset <select value={asset} onChange={event => setAsset(event.target.value)}>
       <option value="">All assets</option>{["WQMS","USDC","WETH","WBTC","USDT"].map(symbol => <option key={symbol}>{symbol}</option>)}
     </select></label>}
-    {growth || trades ? <div className={styles.periods} role="group" aria-label={trades ? "Trade series" : "First-time swap wallets"}>
+    {growth || trades ? <div className={styles.periods} role="group" aria-label={trades ? "Trade series" : "First-time swap or liquidity wallets"}>
       <button type="button" aria-pressed={!cumulative} onClick={() => setCumulative(false)}>{trades ? "Daily trades" : "Daily new wallets"}</button>
       <button type="button" aria-pressed={cumulative} onClick={() => setCumulative(true)}>{trades ? "Cumulative trades" : "Cumulative wallets"}</button>
-    </div> : <div className={styles.dailyLegend}><span><i />Unique swap wallets per UTC day</span></div>}
+    </div> : <div className={styles.dailyLegend}><span><i />{series === "assetTraders" ? "Unique swap wallets per UTC day" : "Swap and LP wallets per UTC day"}</span></div>}
     <div className={styles.activityToolbar}>
       <ChartTypeButtons mode={mode} onChange={setMode} />
       <div className={styles.periods} role="group" aria-label={trades ? "Trade time range" : "Active wallet time range"}>
         {["D","W","M","Y"].map(value => <button key={value} aria-pressed={value === range} onClick={() => setRange(value)}>{value}</button>)}
       </div>
     </div>
+    {delay && <small className={styles.activityNote}>{delay}</small>}
     <div className={styles.growthChart}>
-      {peak ? <svg className={styles.volumeSeries} viewBox="0 0 365 100" preserveAspectRatio="none" role="img" aria-label={trades ? "Confirmed trades by UTC day" : growth ? "Wallets by first confirmed swap, UTC" : "Unique swap wallets by day"}>
-        {mode === "area" && <polygon points={chart[0]!.x + ",100 " + line + " " + chart[chart.length-1]!.x + ",100"} fill="currentColor" opacity=".25" />}
-        {mode !== "bars" && <polyline points={line} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+      {peak ? <svg className={styles.volumeSeries} viewBox="0 0 365 100" preserveAspectRatio="none" role="img" aria-label={trades ? "Confirmed trades by UTC day" : growth ? "Wallets by first confirmed swap or LP action, UTC" : series === "active" ? "Unique swap and LP wallets by day" : "Unique swap wallets by day"}>
+        {mode !== "bars" && <CurvedSeries points={chart} mode={mode} />}
         {chart.map(p => <g key={p.x}>
-          {mode === "bars" ? <rect x={p.x-step*.4} y={p.y} width={step*.8} height={100-p.y} opacity={p.y === 99 ? 0 : 1} fill="currentColor" /> : chart.length === 1 && <circle cx={p.x} cy={Math.max(2,p.y)} r="2" fill="currentColor" />}
+          {mode === "bars" && <rect x={p.x-step*.4} y={p.y} width={step*.8} height={100-p.y} opacity={p.y === 99 ? 0 : 1} fill="currentColor" />}
           <rect x={p.x-step/2} width={step} height="100" fill="transparent"><title>{p.label}</title></rect>
         </g>)}
-      </svg> : <div className={styles.growthUnavailable} role="status">{current?.message ?? "Loading activity"}</div>}
+      </svg> : <div className={styles.growthUnavailable} role="status">{value ? empty : message}</div>}
     </div>
   </article>;
 }
 function SlippageCard() {
   const [range,setRange] = useState("M");
-  const [series,setSeries] = useState<{range:string; message:string; points:{day:number; percent:number; samples:number}[]}>();
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = object(await api("/v1/analytics/slippage?range=" + range, undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "indexing") setSeries({range,points:[],message:"Indexing confirmed swaps"});
-        else {
-          if (data.status !== "ready" || !Array.isArray(data.points) || data.points.length > 365) throw new Error("Invalid slippage history");
-          const points = data.points.map(value => {
-            const {day,percent,samples} = object(value);
-            if (typeof day !== "number" || !Number.isSafeInteger(day) || typeof percent !== "number" || !Number.isFinite(percent) ||
-                typeof samples !== "number" || !Number.isSafeInteger(samples) || samples < 1) throw new Error("Invalid slippage measurement");
-            return {day,percent,samples};
-          });
-          setSeries({range,points,message:"No confirmed swaps matched a prepared quote in this period"});
-        }
-      } catch {
-        if (!controller.signal.aborted) setSeries({range,points:[],message:"Slippage history unavailable"});
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh,30000);
-      }
-    }
-    void refresh();
-    return () => {controller.abort(); window.clearTimeout(timer);};
-  },[range]);
-  const current = series?.range === range ? series : undefined;
-  const points = current?.points ?? [];
+  const {value, message, delay} = useAnalytics("slippage?range=" + range, "slippage history", data => {
+    if (data.status !== "ready" || !Array.isArray(data.points) || data.points.length > 365) throw new Error("Invalid slippage history");
+    const points = data.points.map(value => {
+      const {day,percent,samples} = object(value);
+      if (typeof day !== "number" || !Number.isSafeInteger(day) || typeof percent !== "number" || !Number.isFinite(percent) ||
+          typeof samples !== "number" || !Number.isSafeInteger(samples) || samples < 1) throw new Error("Invalid slippage measurement");
+      return {day,percent,samples};
+    });
+    if (typeof data.firstDay !== "number" || !Number.isSafeInteger(data.firstDay)) throw new Error("Invalid daily range");
+    return {points,firstDay:data.firstDay};
+  });
+  const points = value?.points ?? [];
   const peak = Math.max(...points.map(p => Math.abs(p.percent)),0) || 1;
   const days = {D:1,W:7,M:30,Y:365}[range] ?? 30;
-  const first = Math.floor(Date.now()/86400000)-days+1;
+  const first = value?.firstDay ?? 0;
   return <article className={styles.activityCard}>
     <div className={styles.growthHeading}><h2>Slippage</h2></div>
-    <div className={styles.activityToolbar}><span>Daily average · positive means less received</span>
+    <div className={styles.activityToolbar}><span>{delay || "Daily average · positive means less received"}</span>
       <div className={styles.periods} role="group" aria-label="Slippage time range">
         {["D","W","M","Y"].map(value => <button key={value} aria-pressed={value === range} onClick={() => setRange(value)}>{value}</button>)}
       </div>
@@ -537,41 +448,21 @@ function SlippageCard() {
           <title>{new Date(p.day*86400000).toISOString().slice(0,10)} UTC · {p.percent.toFixed(3)}% · {p.samples} matched</title>
         </rect>;
       })}
-    </svg> : <div className={styles.growthUnavailable} role="status">{current?.message ?? "Loading slippage"}</div>}</div>
+    </svg> : <div className={styles.growthUnavailable} role="status">{value ? "No confirmed swaps matched a prepared quote in this period" : message}</div>}</div>
   </article>;
 }
 function TopUsersCard() {
   const [page, setPage] = useState(1);
-  const [result, setResult] = useState<{page:number; users:{wallet:string; volume:string}[]; hasNext:boolean; message:string}>();
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = object(await api("/v1/analytics/top-users?page=" + page, undefined, controller.signal));
-        if (controller.signal.aborted) return;
-        if (data.status === "indexing") {
-          setResult({page, users:[], hasNext:false, message:"Indexing confirmed swaps"});
-        } else {
-          if (data.status !== "ready" || typeof data.hasNext !== "boolean" || !Array.isArray(data.users) || data.users.length > 10) throw new Error("Invalid leaderboard");
-          const users = data.users.map(value => {
-            const {wallet, usdVolumeRaw} = object(value);
-            if (typeof wallet !== "string" || !/^0x[0-9a-f]{40}$/i.test(wallet) || typeof usdVolumeRaw !== "string" ||
-                !/^\d{1,100}$/.test(usdVolumeRaw)) throw new Error("Invalid ranked wallet");
-            return {wallet, volume:"$"+formatVolume(BigInt(usdVolumeRaw))};
-          });
-          setResult({page, users, hasNext:data.hasNext, message:"No ranked wallets on this page"});
-        }
-      } catch {
-        if (!controller.signal.aborted) setResult({page, users:[], hasNext:false, message:"Rankings unavailable"});
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => {controller.abort(); window.clearTimeout(timer);};
-  }, [page]);
-  const current = result?.page === page ? result : undefined;
+  const {value: current, message, delay} = useAnalytics("top-users?page=" + page, "wallet rankings", data => {
+    if (data.status !== "ready" || typeof data.hasNext !== "boolean" || !Array.isArray(data.users) || data.users.length > 10) throw new Error("Invalid leaderboard");
+    const users = data.users.map(value => {
+      const {wallet, usdVolumeRaw} = object(value);
+      if (typeof wallet !== "string" || !/^0x[0-9a-f]{40}$/i.test(wallet) || typeof usdVolumeRaw !== "string" ||
+          !/^\d{1,100}$/.test(usdVolumeRaw)) throw new Error("Invalid ranked wallet");
+      return {wallet, volume:"$"+formatVolume(BigInt(usdVolumeRaw))};
+    });
+    return {users,hasNext:data.hasNext};
+  });
   return <article className={styles.activityCard + " " + styles.topUsersCard}>
     <div className={styles.growthHeading}><h2>Top Users By Volume</h2></div>
     <div className={styles.usersTable}>
@@ -582,8 +473,8 @@ function TopUsersCard() {
           <td>{user.volume}</td>
         </tr>)}</tbody>
       </table>
-      {!current?.users.length && <div className={styles.usersEmpty} role="status">{current?.message ?? "Loading wallet rankings"}</div>}
-      <div className={styles.usersTableFoot}><span>All-time priced swaps</span><div>
+      {!current?.users.length && <div className={styles.usersEmpty} role="status">{current ? "No ranked wallets on this page" : message}</div>}
+      <div className={styles.usersTableFoot}><span>{delay || "All-time priced swaps"}</span><div>
         <button disabled={page === 1} aria-label="Previous page" onClick={() => setPage(page-1)}>‹</button>
         <span>Page {page}</span>
         <button disabled={!current?.hasNext} aria-label="Next page" onClick={() => setPage(page+1)}>›</button>

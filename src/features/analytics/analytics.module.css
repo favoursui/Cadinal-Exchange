@@ -149,3 +149,12 @@
 .dateRange { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:8px 0; }
 .dateRange label { display:grid; gap:3px; color:var(--theme-muted); font-size:12px; }
 .dateRange input,.dateRange button { padding:5px 8px; border:1px solid var(--theme-border); border-radius:4px; color:var(--theme-text); background:var(--background); }
+
+.activityNote { color: var(--theme-muted, #8b9b96); font-size: 12px; overflow-wrap: anywhere; }
+.allTimeMetric .tokenTotals, .miniMetric .tokenTotals { display: grid; gap: 3px; min-width: 0; }
+.allTimeMetric .tokenTotals span, .miniMetric .tokenTotals span {
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
