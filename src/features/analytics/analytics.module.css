@@ -21,7 +21,13 @@
 @media (max-width: 700px) {
   .allTime { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .allTimeMetric { min-height: 59px; padding: 1px 12px; }
-  .allTimeMetric:nth-child(n+3) { border-top: 1px solid #334740; }
+  .allTimeMetric:nth-child(n+3)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background: #334740;
+  }
   .allTimeMetric:nth-child(even)::after { display: none; }
 }
 .growthGrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.growthCard{min-width:0;min-height:440px;padding:20px 19px;border:1px solid #253b36;border-radius:10px;background:linear-gradient(145deg,#122320,#101e1c 65%,#10201d)}.growthHeading{display:flex;align-items:center;gap:8px}.growthHeading h2{margin:0;font-size:22px;font-weight:500;letter-spacing:.1px}.growthHeading>span{color:#718b83;font-size:14px}.growthToolbar{position:relative;display:flex;min-height:90px;align-items:center;justify-content:center;padding:12px 0}.growthLegends{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}.growthLegends>span{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid #40504b;border-radius:3px;color:#c0d0ca;font-size:11px;white-space:nowrap}.growthLegends i{width:9px;height:9px;border-radius:2px;background:#26715f}.growthLegends i[data-tone="1"]{background:#588c80}.growthLegends i[data-tone="2"]{background:#9e9999}.growthLegends i[data-tone="3"]{background:#c5c9c7}.growthLegends i[data-tone="4"]{background:#ebeeec}.growthPeriods{position:absolute;right:0;bottom:3px;display:flex;gap:3px}.growthPeriods button{width:25px;height:25px;border:1px solid transparent;border-radius:3px;color:#52645d;background:transparent;font-size:12px}.growthPeriods button:disabled{cursor:not-allowed}.growthChart{position:relative;height:275px;margin-top:8px;border-bottom:1px solid #45524e;border-left:1px solid #45524e}.growthGridLines{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between}.growthGridLines i{height:1px;background:#273a35}.growthUnavailable{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;text-align:center}.growthUnavailable strong{color:#94aaa2;font-size:14px;font-weight:500}.growthUnavailable span{color:#637b73;font-size:12px}
@@ -48,6 +54,7 @@
 :global(:root[data-theme="light"]) .allTimeMetric strong,
 :global(:root[data-theme="light"]) .reserveRow>strong,
 :global(:root[data-theme="light"]) .tableWrap td b{color:#202733}
+:global(:root[data-theme="light"]) .allTimeMetric::before,
 :global(:root[data-theme="light"]) .allTimeMetric:not(:last-child)::after{background:#d4d7dc}
 :global(:root[data-theme="light"]) .allTimeMetric:hover{background:#eeece6}
 :global(:root[data-theme="light"]) .tableWrap table{color:#52615d}
